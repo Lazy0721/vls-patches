@@ -1,0 +1,8 @@
+{
+  "base": "3.1.3",
+  "version": "3.1.3-r7",
+  "revision": 7,
+  "asset": "VLS-3.1.3-r7.zip",
+  "zip_sha256": "5af57c924b45426967c941248c93a7279b91d24291a8de19d4d682717a00011f",
+  "dll_sha256": "c3633b30d2cdea2c8416b87deab41d1d4af2aa871437e18fb067cf783b228b07"
+}

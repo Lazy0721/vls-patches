@@ -1,0 +1,69 @@
+name: Publish VLS patch
+on:
+  push:
+    branches: [main]
+    paths:
+      - latest.json
+      - vls-update.py
+      - .github/workflows/publish-release.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vls-patch-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish and verify Release attachment
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/latest.json?ref=$GITHUB_SHA" --jq .content | base64 -d > manifest.json
+          version=$(jq -er '.version' manifest.json)
+          revision=$(jq -er '.revision' manifest.json)
+          file=$(jq -er '.asset' manifest.json)
+          zipsha=$(jq -er '.zip_sha256' manifest.json)
+          dllsha=$(jq -er '.dll_sha256' manifest.json)
+          [[ "$(jq -er '.base' manifest.json)" == "3.1.3" ]]
+          [[ "$revision" =~ ^[0-9]+$ && "$revision" -ge 7 ]]
+          [[ "$version" == "3.1.3-r$revision" && "$file" == "VLS-$version.zip" ]]
+          [[ "$zipsha" =~ ^[0-9a-f]{64}$ && "$dllsha" =~ ^[0-9a-f]{64}$ ]]
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          else
+            blob=$(jq -er '.staging_blob' manifest.json)
+            [[ "$blob" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content | base64 -d > "$file"
+            printf '%s  %s\n' "$zipsha" "$file" | sha256sum -c -
+            unzip -p "$file" ValleyServer.dll > ValleyServer.dll
+            printf '%s  ValleyServer.dll\n' "$dllsha" | sha256sum -c -
+            unzip -p "$file" CHANGELOG.md > notes.md
+            gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "VLS $version" --notes-file notes.md
+          fi
+          printf '%s  %s\n' "$zipsha" "$file" | sha256sum -c -
+          unzip -p "$file" ValleyServer.dll > ValleyServer.dll
+          printf '%s  ValleyServer.dll\n' "$dllsha" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/contents/vls-update.py?ref=$GITHUB_SHA" --jq .content | base64 -d > vls-update.py
+          python3 - <<'PY'
+          import importlib.util, json, os
+          spec=importlib.util.spec_from_file_location("updater","vls-update.py")
+          u=importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
+          m=u.validate_manifest(json.load(open("manifest.json")))
+          u.verified_dll(m,u.release_zip(os.environ["GITHUB_REPOSITORY"],m,os.environ["GH_TOKEN"]))
+          print("Release updater verified")
+          PY
+          # One-time migration: move only the original r7 tag off the old binary history.
+          if [[ "$tag" == "v3.1.3-r7" ]]; then
+            ref="repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
+            current=$(gh api "$ref" --jq .object.sha)
+            if [[ "$current" == "f508423fdd0ac70dc95ef803491b097f360327338eef472d808ffa634f603c8a" ]]; then
+              gh api --method PATCH "$ref" -f sha="$GITHUB_SHA" -F force=true --jq .object.sha
+            fi
+          fi
