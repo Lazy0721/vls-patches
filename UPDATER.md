@@ -2,7 +2,7 @@
 
 同一份 DLL 包含 r1–r3（say、addcabin、npcmap）和 r4（hostadmin、hostaction、游戏聊天栏 !joja / !community）。适用于 ValleyServer 3.1.3 / Stardew Valley 1.6.15。自定义补丁，不是官方发行；r4 调整了构建版本显示，不再显示默认 v1.0.0。
 
-## r7 新增：私人仓库自动更新
+## r7 新增：公开或私人仓库自动更新
 
 自动更新器与 VLS 本体之间使用本地文件握手，不开放新的公网端口。不覆盖存档、config.json、Content 或其它 DLL，每一轮只替换 ValleyServer.dll。直接从旧版启动 r7 需要一次手动安装，之后才会自动更新。
 
@@ -23,14 +23,14 @@ cp ~/vls-update.py .
 
 确保文件属于 valley，停止运行后才替换。
 
-在 GitHub 创建 fine-grained personal access token，只给指定私有补丁仓库 Contents: Read-only 权限，设置有效期。不要把令牌发给其他人或存进 GitHub。进入 Linux 终端后（替换 owner/name 和存档名）：
+公开仓库无需令牌，进入 Linux 终端（替换 owner/name 和存档名）：
 
 ```bash
 cd ~/valleyserver
-python3 vls-update.py setup --repo owner/name --save '实际存档文件夹名称'
+python3 vls-update.py setup --public --repo owner/name --save '实际存档文件夹名称'
 ```
 
-首次 setup 会自动检查正式 Release 与本地 DLL，生成安装状态，无需 bootstrap.json。令牌输入提示不回显；保存为 ~/.config/vls-updater/token，权限 600。验证连接：
+如果使用私有仓库，去掉 `--public` 并按提示输入仅限该仓库 Contents: Read-only 的 fine-grained token；令牌保存在 ~/.config/vls-updater/token，权限 600。首次 setup 自动检查正式 Release 与本地 DLL，无需 bootstrap.json。验证连接：
 
 ```bash
 python3 vls-update.py check
@@ -54,7 +54,7 @@ VLS 控制台仍然可以照常输入 help、status、save、stop，以及游戏
 5. 启动失败恢复旧 DLL，尝试重启；旧版也失败则停服报告。保存或备份失败时不会替换。如果下载失败，继续运行旧版。
 6. 更新期间不会回退存档；备份保存在原 VLS backups 下，旧 DLL 放在 ~/.local/state/vls-updater/dll-backups。
 
-该脚本信任用户授权的私有仓库，校验哈希用于防止误传与下载损坏，并不代替发布账号的安全。服务器只读令牌不会传入游戏进程。每次以后升级只安装 DLL，启动器协议需要保持兼容，脚本自身更新需单独操作。
+该脚本信任用户指定的仓库，校验哈希用于防止误传与下载损坏，并不代替发布账号的安全。服务器只读令牌不会传入游戏进程。每次以后升级只安装 DLL，启动器协议需要保持兼容，脚本自身更新需单独操作。
 
 测试：真实源码编译无警告；通过自动更新版本及存档握手参数测试；Python 模拟完整升级与故障回退、ZIP/DLL 校验、事务恢复。尚未在用户真实 ECS 上自动升级，先安装 r7 并确认启动与连接，等下一次实际补丁再验证升级。不会用假的新版本触发正式服更新。
 

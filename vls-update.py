@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local VLS supervisor. GitHub private repository, stdlib only. No arbitrary remote commands."""
+"""Local VLS supervisor. Public or private GitHub repository, stdlib only."""
 import argparse
 import base64
 import contextlib
@@ -83,6 +83,9 @@ def read_token():
         raise ValueError("令牌无效。")
     return token
 
+def token_for(c):
+    return None if c.get("public") is True else read_token()
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "禁止转发私有仓库访问令牌", headers, fp)
@@ -91,9 +94,11 @@ def file_from_github(repo, path, token, branch):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("仓库格式必须为 owner/name。")
     url = f"https://api.github.com/repos/{repo}/contents/{urllib.parse.quote(path, safe='/')}?ref={urllib.parse.quote(branch, safe='')}"
-    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-          "Authorization": "Bearer " + token, "User-Agent": "VLS-patch-supervisor/1",
-          "X-GitHub-Api-Version": "2022-11-28"})
+    headers = {"Accept": "application/vnd.github+json",
+               "User-Agent": "VLS-patch-supervisor/3",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    if token: headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, headers=headers)
     # No cross-host redirect of the read-only token.
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=25) as r:
         body = r.read(MAX_JSON + 1)
@@ -114,8 +119,9 @@ def release_zip(repo, manifest, token):
     tag = "v" + manifest["version"]
     name = Path(manifest["asset"]).name
     root = f"https://api.github.com/repos/{repo}"
-    headers = {"Accept": "application/vnd.github+json", "Authorization": "Bearer " + token,
-               "User-Agent": "VLS-patch-supervisor/2", "X-GitHub-Api-Version": "2022-11-28"}
+    headers = {"Accept": "application/vnd.github+json",
+               "User-Agent": "VLS-patch-supervisor/3", "X-GitHub-Api-Version": "2022-11-28"}
+    if token: headers["Authorization"] = "Bearer " + token
     opener = urllib.request.build_opener(NoRedirect())
     with opener.open(urllib.request.Request(f"{root}/releases/tags/{tag}", headers=headers), timeout=25) as r:
         body = r.read(MAX_JSON + 1)
@@ -190,7 +196,7 @@ def config():
     return c
 
 def get_manifest(c):
-    return validate_manifest(json.loads(file_from_github(c["repo"], "latest.json", read_token(), c["branch"])))
+    return validate_manifest(json.loads(file_from_github(c["repo"], "latest.json", token_for(c), c["branch"])))
 
 def check_installed(game):
     installed = read_json(STATE / "installed.json")
@@ -349,7 +355,7 @@ def run(c, game, lockfd):
             try:
                 m = get_manifest(c)
                 if revision(m["version"]) > revision(installed["version"]) and m["version"] not in bad_versions:
-                    dll = verified_dll(m, release_zip(c["repo"], m, read_token()))
+                    dll = verified_dll(m, release_zip(c["repo"], m, token_for(c)))
                     if child.poll() is None:
                         write_json(session / "request.json", {"Version": m["version"], "Sha256": m["dll_sha256"], "World": c["save"]})
                         staged = (m, dll)
@@ -383,16 +389,23 @@ def setup(args):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
         raise ValueError("GitHub 仓库格式应为 owner/name。")
     CONF.mkdir(mode=0o700, parents=True, exist_ok=True)
-    token = getpass.getpass("GitHub 只读 fine-grained token（不会回显）：").strip()
-    if not token or any(c.isspace() for c in token): raise ValueError("令牌不能为空或含空格。")
+    public = args.public
+    token = None
+    if not public:
+        token = getpass.getpass("GitHub 只读 fine-grained token（不会回显）：").strip()
+        if not token or any(c.isspace() for c in token): raise ValueError("令牌不能为空或含空格。")
+    else:
+        # Refuse to save public mode until the anonymous endpoint and real asset work.
+        public_manifest = validate_manifest(json.loads(file_from_github(args.repo, "latest.json", None, args.branch)))
+        verified_dll(public_manifest, release_zip(args.repo, public_manifest, None))
     if bootstrap is None:
         m = validate_manifest(json.loads(file_from_github(args.repo, "latest.json", token, args.branch)))
         if m["dll_sha256"] != installed_sha:
             raise ValueError("当前 DLL 与最新正式版本不匹配，请先安装对应补丁。")
         verified_dll(m, release_zip(args.repo, m, token))
         bootstrap = {"version": m["version"], "dll_sha256": installed_sha}
-    atomic_bytes(CONF / "token", token.encode())
-    c = {"repo": args.repo, "branch": args.branch, "game": str(game), "save": args.save, "interval": args.interval}
+    if token: atomic_bytes(CONF / "token", token.encode())
+    c = {"repo": args.repo, "branch": args.branch, "game": str(game), "save": args.save, "interval": args.interval, "public": public}
     write_json(CONF / "config.json", c)
     write_json(STATE / "installed.json", bootstrap)
     try:
@@ -409,13 +422,14 @@ def main():
     s.add_argument("--repo", required=True); s.add_argument("--save", required=True)
     s.add_argument("--branch", default="main"); s.add_argument("--game", default=str(Path.home()/"valleyserver"))
     s.add_argument("--interval", type=int, default=RETRY_INTERVAL)
+    s.add_argument("--public", action="store_true", help="公开仓库匿名下载，无需 token")
     sub.add_parser("run"); sub.add_parser("check")
     args = p.parse_args()
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         if args.action == "check":
             c = config()
-            m=get_manifest(c); verified_dll(m, release_zip(c["repo"], m, read_token()))
+            m=get_manifest(c); verified_dll(m, release_zip(c["repo"], m, token_for(c)))
             log(f"仓库版本 {m['version']}，ZIP 与 DLL 校验通过。此命令不会安装。"); return 0
         with open(STATE / "lock", "a+") as lock:
             try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -73,6 +73,7 @@ jobs:
           fi
           verify
           gh api "repos/$GITHUB_REPOSITORY/contents/vls-update.py?ref=$GITHUB_SHA" --jq .content | base64 -d > vls-update.py
+          export PUBLIC_REPO=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private | not')
           python3 - <<'PY'
           import importlib.util, json, os
           spec=importlib.util.spec_from_file_location("updater","vls-update.py")
@@ -80,4 +81,8 @@ jobs:
           m=u.validate_manifest(json.load(open("manifest.json")))
           u.verified_dll(m,u.release_zip(os.environ["GITHUB_REPOSITORY"],m,os.environ["GH_TOKEN"]))
           print("Release updater verified")
+          if os.environ.get("PUBLIC_REPO")=="true":
+              public_manifest=u.validate_manifest(json.loads(u.file_from_github(os.environ["GITHUB_REPOSITORY"],"latest.json",None,"main")))
+              u.verified_dll(public_manifest,u.release_zip(os.environ["GITHUB_REPOSITORY"],public_manifest,None))
+              print("Anonymous Release updater verified")
           PY
