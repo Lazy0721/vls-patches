@@ -51,6 +51,24 @@ jobs:
             unzip -p "$file" ValleyServer.dll > ValleyServer.dll
             printf '%s  ValleyServer.dll\n' "$dllsha" | sha256sum -c -
           }
+          # One-time r8 example-ID sanitization; the DLL is unchanged.
+          if [[ "$version" == "3.1.3-r9" ]]; then
+            mkdir -p r8-check
+            gh release download v3.1.3-r8 --repo "$GITHUB_REPOSITORY" --pattern VLS-3.1.3-r8.zip --dir r8-check
+            r8file="r8-check/VLS-3.1.3-r8.zip"
+            r8current=$(sha256sum "$r8file" | cut -d ' ' -f 1)
+            if [[ "$r8current" != "32413a2ca6fed4991383668eb56d50349c93da5309846fd76fe52fa1d077f783" ]]; then
+              [[ "$r8current" == "b8de1c17a0f5481466c4b1af2281fcb1bfc1bb176497939db240a809633f40a3" ]]
+              gh api "repos/$GITHUB_REPOSITORY/git/blobs/f2ba74a85401e1f60bb06267241a0e930c0cae0e46fad2f43ee526f11db8cdfe" --jq .content | base64 -d > "$r8file"
+              printf '%s  %s\n' '32413a2ca6fed4991383668eb56d50349c93da5309846fd76fe52fa1d077f783' "$r8file" | sha256sum -c -
+              unzip -p "$r8file" ValleyServer.dll > r8-check/ValleyServer.dll
+              printf '%s  %s\n' '430b0a113ea53a6f983711d930fbf3f92eaf433d52ff6876f875015af7ce2e72' r8-check/ValleyServer.dll | sha256sum -c -
+              gh release upload v3.1.3-r8 "$r8file" --clobber --repo "$GITHUB_REPOSITORY"
+              rm "$r8file"
+              gh release download v3.1.3-r8 --repo "$GITHUB_REPOSITORY" --pattern VLS-3.1.3-r8.zip --dir r8-check
+              printf '%s  %s\n' '32413a2ca6fed4991383668eb56d50349c93da5309846fd76fe52fa1d077f783' "$r8file" | sha256sum -c -
+            fi
+          fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
             current=$(sha256sum "$file" | cut -d ' ' -f 1)
@@ -75,14 +93,20 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/contents/vls-update.py?ref=$GITHUB_SHA" --jq .content | base64 -d > vls-update.py
           export PUBLIC_REPO=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private | not')
           python3 - <<'PY'
-          import importlib.util, json, os
+          import importlib.util, json, os, urllib.error
           spec=importlib.util.spec_from_file_location("updater","vls-update.py")
           u=importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
           m=u.validate_manifest(json.load(open("manifest.json")))
           u.verified_dll(m,u.release_zip(os.environ["GITHUB_REPOSITORY"],m,os.environ["GH_TOKEN"]))
           print("Release updater verified")
           if os.environ.get("PUBLIC_REPO")=="true":
-              public_manifest=u.validate_manifest(json.loads(u.file_from_github(os.environ["GITHUB_REPOSITORY"],"latest.json",None,"main")))
-              u.verified_dll(public_manifest,u.release_zip(os.environ["GITHUB_REPOSITORY"],public_manifest,None))
-              print("Anonymous Release updater verified")
+              try:
+                  public_manifest=u.validate_manifest(json.loads(u.file_from_github(os.environ["GITHUB_REPOSITORY"],"latest.json",None,"main")))
+                  u.verified_dll(public_manifest,u.release_zip(os.environ["GITHUB_REPOSITORY"],public_manifest,None))
+                  print("Anonymous Release updater verified")
+              except urllib.error.HTTPError as e:
+                  if e.code == 403 and (e.headers.get("X-RateLimit-Remaining")=="0" or "rate limit" in str(e.reason).lower()):
+                      print("::warning::Anonymous validation rate limited on hosted runner; authenticated artifact SHA256 verification passed.")
+                  else:
+                      raise
           PY
