@@ -59,11 +59,3 @@ jobs:
           u.verified_dll(m,u.release_zip(os.environ["GITHUB_REPOSITORY"],m,os.environ["GH_TOKEN"]))
           print("Release updater verified")
           PY
-          # One-time migration: move only the original r7 tag off the old binary history.
-          if [[ "$tag" == "v3.1.3-r7" ]]; then
-            ref="repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
-            current=$(gh api "$ref" --jq .object.sha)
-            if [[ "$current" == "f508423fdd0ac70dc95ef803491b097f360327338eef472d808ffa634f603c8a" ]]; then
-              gh api --method PATCH "$ref" -f sha="$GITHUB_SHA" -F force=true --jq .object.sha
-            fi
-          fi
