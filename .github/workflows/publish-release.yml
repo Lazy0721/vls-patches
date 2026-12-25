@@ -20,7 +20,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Publish and verify Release attachment
+      - name: Publish and verify minimal Release attachment
         shell: bash
         run: |
           set -euo pipefail
@@ -35,21 +35,43 @@ jobs:
           [[ "$version" == "3.1.3-r$revision" && "$file" == "VLS-$version.zip" ]]
           [[ "$zipsha" =~ ^[0-9a-f]{64}$ && "$dllsha" =~ ^[0-9a-f]{64}$ ]]
           tag="v$version"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
-          else
+          get_staged() {
             blob=$(jq -er '.staging_blob' manifest.json)
             [[ "$blob" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
             gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content | base64 -d > "$file"
+          }
+          verify() {
             printf '%s  %s\n' "$zipsha" "$file" | sha256sum -c -
+            python3 - "$file" "$version" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert sorted(z.namelist())==sorted(["ValleyServer.dll","VLS-"+sys.argv[2]+".patch","ProtocolTests.cs"])
+              assert z.testzip() is None
+          PY
             unzip -p "$file" ValleyServer.dll > ValleyServer.dll
             printf '%s  ValleyServer.dll\n' "$dllsha" | sha256sum -c -
-            unzip -p "$file" CHANGELOG.md > notes.md
+          }
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+            current=$(sha256sum "$file" | cut -d ' ' -f 1)
+            if [[ "$current" != "$zipsha" ]]; then
+              # One-time r7 packaging-only replacement, exact old and new digest match.
+              [[ "$version" == "3.1.3-r7" && "$current" == "5af57c924b45426967c941248c93a7279b91d24291a8de19d4d682717a00011f" && "$zipsha" == "09360f923379b2244181952c682683c9bcdca33cfe07290245a25a079b3d8d59" ]]
+              mv "$file" original-r7.zip
+              get_staged
+              verify
+              gh release upload "$tag" "$file" --clobber --repo "$GITHUB_REPOSITORY"
+              rm "$file"
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+            fi
+          else
+            get_staged
+            verify
+            gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_SHA" --jq .content | base64 -d > notes.md
+            printf '\nLicense: https://github.com/%s/blob/main/LICENSE\n' "$GITHUB_REPOSITORY" >> notes.md
             gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "VLS $version" --notes-file notes.md
           fi
-          printf '%s  %s\n' "$zipsha" "$file" | sha256sum -c -
-          unzip -p "$file" ValleyServer.dll > ValleyServer.dll
-          printf '%s  ValleyServer.dll\n' "$dllsha" | sha256sum -c -
+          verify
           gh api "repos/$GITHUB_REPOSITORY/contents/vls-update.py?ref=$GITHUB_SHA" --jq .content | base64 -d > vls-update.py
           python3 - <<'PY'
           import importlib.util, json, os

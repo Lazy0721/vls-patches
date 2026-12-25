@@ -8,16 +8,16 @@
 
 ### 初次安装（正式 Release 附件）
 
-先让所有玩家退出、VLS 控制台 stop。下载 [正式 r7 ZIP](https://github.com/Lazy0721/vls-patches/releases/tag/v3.1.3-r7) 和仓库根目录最新 [vls-update.py](vls-update.py)，以 valley 用户上传到家目录。ZIP 内旧启动器不要使用，执行：
+先让所有玩家退出、VLS 控制台 stop。下载 [正式 r7 ZIP](https://github.com/Lazy0721/vls-patches/releases/tag/v3.1.3-r7) 和仓库根目录最新 [vls-update.py](vls-update.py)，以 valley 用户上传到家目录。ZIP 只有 DLL、patch、CS，更新器单独下载。执行：
 
 ```bash
 mkdir -p ~/vls-r7
 unzip ~/VLS-3.1.3-r7.zip -d ~/vls-r7
 cd ~/vls-r7
-sha256sum -c SHA256SUMS.txt
+sha256sum ValleyServer.dll
 cd ~/valleyserver
 cp -a ValleyServer.dll "ValleyServer.dll.before-r7-$(date +%Y%m%d-%H%M%S)"
-cp ~/vls-r7/ValleyServer.dll ~/vls-r7/bootstrap.json .
+cp ~/vls-r7/ValleyServer.dll .
 cp ~/vls-update.py .
 ```
 
@@ -30,7 +30,7 @@ cd ~/valleyserver
 python3 vls-update.py setup --repo owner/name --save '实际存档文件夹名称'
 ```
 
-令牌输入提示不回显；保存为 ~/.config/vls-updater/token，权限 600。验证连接：
+首次 setup 会自动检查正式 Release 与本地 DLL，生成安装状态，无需 bootstrap.json。令牌输入提示不回显；保存为 ~/.config/vls-updater/token，权限 600。验证连接：
 
 ```bash
 python3 vls-update.py check
@@ -107,21 +107,7 @@ hostadmin list
 
 ## 安装
 
-所有玩家退出，在 VLS 输入 stop，等回到 Linux Bash。将 ZIP 上传到 valley 用户家目录。执行：
-
-```bash
-cd ~
-mkdir -p vls-r7
-unzip VLS-3.1.3-r7.zip -d vls-r7
-cd ~/vls-r7
-sha256sum -c SHA256SUMS.txt
-cd ~/valleyserver
-cp -a ValleyServer.dll "ValleyServer.dll.before-r7-$(date +%Y%m%d-%H%M%S)"
-cp ~/vls-r7/ValleyServer.dll ValleyServer.dll
-./ValleyServer
-```
-
-先使用复制的测试档，不要在唯一正式世界首次试验 Joja 路线切换。
+参见本页顶部的初次安装步骤。先使用复制的测试档，不要在唯一正式世界首次试验 Joja 路线切换。
 
 ## 权限（VLS 控制台）
 

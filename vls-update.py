@@ -366,10 +366,18 @@ def setup(args):
     if not (game / "ValleyServer").is_file(): raise ValueError("找不到 VLS 程序。")
     if not (game / "saves" / args.save / args.save).is_file():
         raise ValueError("找不到指定的已有存档，不能自动创建新档。")
-    bootstrap = read_json(game / "bootstrap.json")
-    revision(bootstrap.get("version"))
-    if not valid_digest(bootstrap.get("dll_sha256")) or file_sha(game / "ValleyServer.dll") != bootstrap["dll_sha256"]:
-        raise ValueError("请先安装与 bootstrap.json 对应的 DLL 再 setup。")
+    # The minimal Release ZIP no longer contains bootstrap.json. A valid legacy
+    # bootstrap is accepted, otherwise infer the installed version from the verified feed.
+    installed_sha = file_sha(game / "ValleyServer.dll")
+    bootstrap = None
+    if (game / "bootstrap.json").is_file():
+        try:
+            old = read_json(game / "bootstrap.json")
+            revision(old.get("version"))
+            if old.get("dll_sha256") == installed_sha:
+                bootstrap = {"version": old["version"], "dll_sha256": installed_sha}
+        except (ValueError, OSError, AttributeError):
+            pass
     if (STATE / "transaction.json").exists():
         raise ValueError("存在未完成更新记录，先恢复后再 setup。")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
@@ -377,6 +385,12 @@ def setup(args):
     CONF.mkdir(mode=0o700, parents=True, exist_ok=True)
     token = getpass.getpass("GitHub 只读 fine-grained token（不会回显）：").strip()
     if not token or any(c.isspace() for c in token): raise ValueError("令牌不能为空或含空格。")
+    if bootstrap is None:
+        m = validate_manifest(json.loads(file_from_github(args.repo, "latest.json", token, args.branch)))
+        if m["dll_sha256"] != installed_sha:
+            raise ValueError("当前 DLL 与最新正式版本不匹配，请先安装对应补丁。")
+        verified_dll(m, release_zip(args.repo, m, token))
+        bootstrap = {"version": m["version"], "dll_sha256": installed_sha}
     atomic_bytes(CONF / "token", token.encode())
     c = {"repo": args.repo, "branch": args.branch, "game": str(game), "save": args.save, "interval": args.interval}
     write_json(CONF / "config.json", c)
