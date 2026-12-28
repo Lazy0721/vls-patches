@@ -1,9 +1,9 @@
 {
   "base": "3.1.3",
-  "version": "3.1.3-r11",
-  "revision": 11,
-  "asset": "VLS-3.1.3-r11.zip",
-  "zip_sha256": "124c503195fabec34ea0c9a85422d449a1ca8efe7f59f54b59fcee67024cd862",
-  "dll_sha256": "32ace0dcd167a8e039cc21ba0090197406ca48d1ca45b5af882fb7a349465a52",
-  "staging_blob": "603dffe4a44a1d5e8755921dedd7bc62345ab0fd6f9bc32e851da32d0dad16c9"
+  "version": "3.1.3-r12",
+  "revision": 12,
+  "asset": "VLS-3.1.3-r12.zip",
+  "zip_sha256": "7d443ff0d7a6f23c980ea751a32beee7877c476df0f3a03f72c3af1cc0ef75f9",
+  "dll_sha256": "20621681333373c850c868f1bbfbb884d537952fc1a1ed6298b2ae7b85bc82b4",
+  "staging_blob": "cda894176b53c73504ab2e68df53fc06f85afede69c98ebe40f7616cc9db9d2b"
 }
