@@ -1,0 +1,76 @@
+name: Publish VLS client
+on:
+  push:
+    branches: [main]
+    paths:
+      - client-latest.json
+      - .github/workflows/publish-client.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vls-client-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify signed manifest and publish client asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/client-latest.json?ref=$GITHUB_SHA" --jq .content | base64 -d > client-envelope.json
+          jq -er .Payload client-envelope.json | base64 -d > client-manifest.json
+          jq -er .Signature client-envelope.json | base64 -d > client.sig
+          cat > client-public.pem <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAw30VvDb7X/Gk/p1/0rpe
+          2TakQFa/vEkHKqEmxeZQcLbfVmlcXlvAnco9YdKuFafKLPsMdF49iZ50gLCaRcq2
+          +sWvkQ3CqOhxf1DQtM2KjCeznhpvsf4r9r75jwFmXWpDoqKP2Leaff+fE022JW/o
+          whXFuYEcVfYt+Pqr+Vj3urgp/n/Fs0RtO5QbLXJsYbA7dPfI3wLjDbERjeIlTgFK
+          E/9Uejl2yZHoLgmXicBAN6bQ3oiAnoBH0HWIKUtYnMUH0gS6wDg6eH1qEnQbRXQt
+          595g/1+i8uh5oCK1Au4klmAdW9P8zoY5lGyp2+MT6jsDZ/f6Lsw2fZttXmn5WttP
+          kWwlYKrNTGGXfQOAvQ+WIwWGbVs9BiAsLC3xoO+cszVpr+FqtPXbtLgDTYUR2toR
+          uS0FwXbwdQlQ1TNqBtYwYApTCQX2rsp+R3tFEOjkAt/z3RiDRxEglo9vsUvpEpKQ
+          VIlvKDd3scMoCvg9YMkj87RCBAwxm8oimbs6dcVQGDd5AgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+          openssl dgst -sha256 -verify client-public.pem -signature client.sig client-manifest.json
+          version=$(jq -er .Version client-manifest.json)
+          file=$(jq -er .Package client-manifest.json)
+          sha=$(jq -er .Sha256 client-manifest.json)
+          size=$(jq -er .Size client-manifest.json)
+          blob=$(jq -er .StagingBlob client-envelope.json)
+          [[ "$(jq -er .Schema client-manifest.json)" == 1 ]]
+          [[ "$(jq -er .ModId client-manifest.json)" == "LazyPda.VLSAccountLink" ]]
+          [[ "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]
+          [[ "$file" == "VLS-Client-$version.zip" && "$sha" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$size" =~ ^[0-9]+$ && "$size" -gt 0 && "$size" -le 524288 ]]
+          [[ "$blob" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+          tag="client-v$version"
+          verify() {
+            printf '%s  %s\n' "$sha" "$file" | sha256sum -c -
+            [[ "$(stat -c %s "$file")" == "$size" ]]
+            python3 - "$file" "$version" <<'PY'
+          import sys,json,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              expected={"VLS.Client/","VLS.Client/manifest.json","VLS.Client/VLS.Client.dll","VLS.Client/apply-update.ps1"}
+              assert len(z.namelist())==len(expected) and set(z.namelist())==expected
+              assert z.testzip() is None
+              m=json.loads(z.read("VLS.Client/manifest.json"))
+              assert m["UniqueID"]=="LazyPda.VLSAccountLink" and m["Version"]==sys.argv[2]
+          PY
+          }
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content | base64 -d > "$file"
+            verify
+            gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "VLS Client $version" --notes "合并账号绑定、聊天历史、NPC Map 兼容；支持无需固定 IP 的 VLS 识别及服务端中继签名更新。安装请见 README，客户端发布不替代服务器最新补丁。"
+            rm "$file"
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          verify
+          echo "Signed client release verified"
