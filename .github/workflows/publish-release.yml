@@ -92,3 +92,33 @@ jobs:
                   else:
                       raise
           PY
+      - name: Publish companion manual client release (R17 only)
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(jq -er .version manifest.json)" == "3.1.3-r17" ]] || exit 0
+          file="VLS-Client-1.1.7.zip"
+          tag="client-v1.1.7"
+          sha="975e9336c101da2fd23d55412b02133132e611ff6af19a6529fcf20ef12cbecd"
+          blob="0a8bab3a69a06a16a298ed65da17e0aa29618c4fd85a8a6ee3f120dcd597751e"
+          verify_client() {
+            printf '%s  %s\n' "$sha" "$file" | sha256sum -c -
+            python3 - "$file" <<'PY'
+          import json,sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              expected={"VLSClient/","VLSClient/manifest.json","VLSClient/VLS.Client.dll","VLSClient/apply-update.ps1","VLSClient/README.md"}
+              assert set(z.namelist())==expected and len(z.namelist())==len(expected)
+              assert z.testzip() is None
+              m=json.loads(z.read("VLSClient/manifest.json"))
+              assert m["UniqueID"]=="LazyPda.VLSAccountLink" and m["Version"]=="1.1.7"
+          PY
+          }
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content | base64 -d > "$file"
+            verify_client
+            gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "VLS Client 1.1.7" --notes "R17 配套手动安装版：精确动作、菜单和背包观战。退出游戏，移除旧 VLSClient/VLS.Client 目录并保留 config.json，解压至 Mods，再启动 SMAPI。此发行不更新签名自动更新清单。"
+            rm "$file"
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          verify_client
